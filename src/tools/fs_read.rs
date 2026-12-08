@@ -1,5 +1,5 @@
 use crate::security::{AccessMode, PathPolicy};
-use crate::tools::{CodemodeTool, ToolContext};
+use crate::tools::{bool_arg, opt_str_arg, str_arg, u64_arg, CodemodeTool, ToolContext};
 use globset::{Glob, GlobSetBuilder};
 use ignore::WalkBuilder;
 use regex::RegexBuilder;
@@ -43,9 +43,7 @@ impl CodemodeTool for ReadFileTool {
         if ctx.is_cancelled() {
             return Err("cancelled".to_string());
         }
-        let path_str = args
-            .get("path")
-            .and_then(Value::as_str)
+        let path_str = str_arg(&args, &["path", "file", "filePath", "file_path"])
             .ok_or_else(|| "parameter 'path' is required and must be a string".to_string())?;
 
         let resolved = self
@@ -59,8 +57,8 @@ impl CodemodeTool for ReadFileTool {
             return Err(format!("cannot read \"{path_str}\": path is a directory"));
         }
 
-        let start_line = args.get("startLine").and_then(Value::as_u64);
-        let end_line = args.get("endLine").and_then(Value::as_u64);
+        let start_line = u64_arg(&args, &["startLine", "start_line"]);
+        let end_line = u64_arg(&args, &["endLine", "end_line"]);
 
         if start_line.is_some() || end_line.is_some() {
             if meta.len() > MAX_READ_LIMIT as u64 {
@@ -125,12 +123,10 @@ impl CodemodeTool for GlobTool {
     }
 
     fn execute(&self, args: Value, ctx: &ToolContext) -> Result<Value, String> {
-        let pattern = args
-            .get("pattern")
-            .and_then(Value::as_str)
+        let pattern = str_arg(&args, &["pattern", "glob"])
             .ok_or_else(|| "parameter 'pattern' is required and must be a string".to_string())?;
 
-        let base_dir = match args.get("cwd").and_then(Value::as_str) {
+        let base_dir = match opt_str_arg(&args, &["cwd", "path", "dir"]) {
             Some(c) if !c.is_empty() => self
                 .policy
                 .resolve_path(c, AccessMode::Read)
@@ -221,22 +217,16 @@ impl CodemodeTool for GrepTool {
     }
 
     fn execute(&self, args: Value, ctx: &ToolContext) -> Result<Value, String> {
-        let query = args
-            .get("query")
-            .and_then(Value::as_str)
+        let query = str_arg(&args, &["query", "pattern", "search", "text"])
             .ok_or_else(|| "parameter 'query' is required and must be a string".to_string())?;
         if query.is_empty() {
             return Err("parameter 'query' must not be empty".to_string());
         }
 
-        let is_regex = args.get("isRegex").and_then(Value::as_bool).unwrap_or(false);
-        let case_sensitive = args
-            .get("caseSensitive")
-            .and_then(Value::as_bool)
-            .unwrap_or(true);
-        let max_results = args
-            .get("maxResults")
-            .and_then(Value::as_u64)
+        let is_regex = bool_arg(&args, &["isRegex", "is_regex", "regex"]).unwrap_or(false);
+        let case_sensitive =
+            bool_arg(&args, &["caseSensitive", "case_sensitive"]).unwrap_or(true);
+        let max_results = u64_arg(&args, &["maxResults", "max_results", "limit"])
             .map(|v| (v as usize).min(MAX_GREP_LIMIT))
             .unwrap_or(DEFAULT_GREP_LIMIT);
 
@@ -250,7 +240,7 @@ impl CodemodeTool for GrepTool {
             .build()
             .map_err(|e| format!("invalid regex \"{query}\": {e}"))?;
 
-        let target = match args.get("path").and_then(Value::as_str) {
+        let target = match opt_str_arg(&args, &["path", "cwd", "dir"]) {
             Some(p) if !p.is_empty() => self
                 .policy
                 .resolve_path(p, AccessMode::Read)

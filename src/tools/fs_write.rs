@@ -1,5 +1,5 @@
 use crate::security::{AccessMode, PathPolicy};
-use crate::tools::{CodemodeTool, ToolContext};
+use crate::tools::{opt_str_arg, CodemodeTool, ToolContext};
 use serde_json::{json, Value};
 use similar::TextDiff;
 use std::collections::BTreeMap;
@@ -289,20 +289,16 @@ impl CodemodeTool for WriteFileTool {
     }
 
     fn description(&self) -> &str {
-        "Stages creating or overwriting a file in memory (not written until codemode_apply)."
+        "Stages creating or overwriting a file in memory (not written until apply)."
     }
 
     fn execute(&self, args: Value, ctx: &ToolContext) -> Result<Value, String> {
         if ctx.is_cancelled() {
             return Err("cancelled".to_string());
         }
-        let path = args
-            .get("path")
-            .and_then(Value::as_str)
+        let path = opt_str_arg(&args, &["path", "file", "filePath", "file_path"])
             .ok_or_else(|| "parameter 'path' is required and must be a string".to_string())?;
-        let content = args
-            .get("content")
-            .and_then(Value::as_str)
+        let content = opt_str_arg(&args, &["content", "text", "body"])
             .ok_or_else(|| "parameter 'content' is required and must be a string".to_string())?;
         let rel = self.store.stage_write(path, content.to_string())?;
         Ok(json!({ "staged": rel }))
@@ -326,18 +322,18 @@ impl CodemodeTool for EditFileTool {
         if ctx.is_cancelled() {
             return Err("cancelled".to_string());
         }
-        let path = args
-            .get("path")
-            .and_then(Value::as_str)
+        let path = opt_str_arg(&args, &["path", "file", "filePath", "file_path"])
             .ok_or_else(|| "parameter 'path' is required and must be a string".to_string())?;
-        let old_text = args
-            .get("oldText")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "parameter 'oldText' is required and must be a string".to_string())?;
-        let new_text = args
-            .get("newText")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "parameter 'newText' is required and must be a string".to_string())?;
+        let old_text = opt_str_arg(
+            &args,
+            &["oldText", "old_text", "target", "oldString", "old_string", "find"],
+        )
+        .ok_or_else(|| "parameter 'oldText' is required and must be a string".to_string())?;
+        let new_text = opt_str_arg(
+            &args,
+            &["newText", "new_text", "replacement", "newString", "new_string", "replace"],
+        )
+        .ok_or_else(|| "parameter 'newText' is required and must be a string".to_string())?;
         let rel = self.store.stage_edit(path, old_text, new_text)?;
         Ok(json!({ "staged": rel }))
     }

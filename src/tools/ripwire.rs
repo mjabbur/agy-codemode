@@ -1,5 +1,5 @@
 use crate::security::{AccessMode, PathPolicy};
-use crate::tools::{CodemodeTool, ToolContext};
+use crate::tools::{bool_arg, opt_str_arg, str_arg, u64_arg, CodemodeTool, ToolContext};
 use serde_json::{json, Value};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -282,90 +282,79 @@ impl CodemodeTool for RwTool {
     }
 
     fn execute(&self, args: Value, ctx: &ToolContext) -> Result<Value, String> {
-        let dir = resolve_target_dir(&self.policy, args.get("path").and_then(Value::as_str))?;
+        let dir = resolve_target_dir(&self.policy, opt_str_arg(&args, &["path", "dir", "cwd"]))?;
         let mut cli = vec![dir.to_string_lossy().into_owned()];
         let mut want_json = true;
 
+        let sym_arg = || validate_symbol(str_arg(&args, &["symbol", "name", "sym"]), "symbol");
+
         match self.kind {
             RwKind::Map => {
-                let top_k = args.get("topK").and_then(Value::as_u64).unwrap_or(100);
+                let top_k = u64_arg(&args, &["topK", "top_k"]).unwrap_or(100);
                 if top_k > 0 {
                     cli.push(format!("--top-k={top_k}"));
                 }
-                if let Some(mt) = args.get("maxTokens").and_then(Value::as_u64) {
+                if let Some(mt) = u64_arg(&args, &["maxTokens", "max_tokens"]) {
                     if mt > 0 {
                         cli.push(format!("--max-tokens={mt}"));
                     }
                 }
-                want_json = args.get("json").and_then(Value::as_bool).unwrap_or(true);
+                want_json = bool_arg(&args, &["json"]).unwrap_or(true);
                 if want_json {
                     cli.push("--json".to_string());
                 }
             }
             RwKind::For => {
-                let task = validate_symbol(args.get("task").and_then(Value::as_str), "task")?;
+                let task = validate_symbol(str_arg(&args, &["task", "query"]), "task")?;
                 cli.push(format!("--for={task}"));
-                if args
-                    .get("signaturesOnly")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-                {
+                if bool_arg(&args, &["signaturesOnly", "signatures_only"]).unwrap_or(false) {
                     cli.push("--signatures-only".to_string());
                 }
-                want_json = args.get("json").and_then(Value::as_bool).unwrap_or(true);
+                want_json = bool_arg(&args, &["json"]).unwrap_or(true);
                 if want_json {
                     cli.push("--json".to_string());
                 }
             }
             RwKind::Callers => {
-                let sym = validate_symbol(args.get("symbol").and_then(Value::as_str), "symbol")?;
-                cli.push(format!("--callers={sym}"));
+                cli.push(format!("--callers={}", sym_arg()?));
                 cli.push("--json".to_string());
             }
             RwKind::Callees => {
-                let sym = validate_symbol(args.get("symbol").and_then(Value::as_str), "symbol")?;
-                cli.push(format!("--callees={sym}"));
+                cli.push(format!("--callees={}", sym_arg()?));
                 cli.push("--json".to_string());
             }
             RwKind::Uses => {
-                let sym = validate_symbol(args.get("symbol").and_then(Value::as_str), "symbol")?;
-                cli.push(format!("--uses={sym}"));
+                cli.push(format!("--uses={}", sym_arg()?));
                 cli.push("--json".to_string());
             }
             RwKind::Impact => {
-                let sym = validate_symbol(args.get("symbol").and_then(Value::as_str), "symbol")?;
-                cli.push(format!("--impact={sym}"));
+                cli.push(format!("--impact={}", sym_arg()?));
                 cli.push("--json".to_string());
             }
             RwKind::Around => {
-                let sym = validate_symbol(args.get("symbol").and_then(Value::as_str), "symbol")?;
-                let depth = args
-                    .get("depth")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(1)
-                    .clamp(1, 5);
-                cli.push(format!("--around={sym}"));
+                let depth = u64_arg(&args, &["depth"]).unwrap_or(1).clamp(1, 5);
+                cli.push(format!("--around={}", sym_arg()?));
                 cli.push(format!("--around-depth={depth}"));
                 want_json = false;
             }
             RwKind::Expand => {
-                let sym = validate_symbol(args.get("symbol").and_then(Value::as_str), "symbol")?;
-                cli.push(format!("--expand={sym}"));
+                cli.push(format!("--expand={}", sym_arg()?));
                 want_json = false;
             }
             RwKind::Defs => {
-                let sym = validate_symbol(args.get("symbol").and_then(Value::as_str), "symbol")?;
-                cli.push(format!("--defs={sym}"));
+                cli.push(format!("--defs={}", sym_arg()?));
                 want_json = false;
             }
             RwKind::Grep => {
-                let query = validate_symbol(args.get("query").and_then(Value::as_str), "query")?;
+                let query = validate_symbol(
+                    str_arg(&args, &["query", "pattern", "search", "text"]),
+                    "query",
+                )?;
                 cli.push(format!("--grep={query}"));
                 want_json = false;
             }
             RwKind::EditCheck => {
-                let sym = validate_symbol(args.get("symbol").and_then(Value::as_str), "symbol")?;
-                cli.push(format!("--edit-check={sym}"));
+                cli.push(format!("--edit-check={}", sym_arg()?));
                 want_json = false;
             }
             RwKind::QualityDelta => {

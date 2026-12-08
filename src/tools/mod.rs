@@ -39,3 +39,44 @@ pub trait CodemodeTool: Send + Sync {
     fn description(&self) -> &str;
     fn execute(&self, args: Value, ctx: &ToolContext) -> Result<Value, String>;
 }
+
+/// Extracts a string argument from either a positional JSON string or the first matching key alias.
+pub(crate) fn str_arg<'a>(args: &'a Value, keys: &[&str]) -> Option<&'a str> {
+    if let Some(s) = args.as_str() {
+        return Some(s);
+    }
+    for key in keys {
+        if let Some(s) = args.get(*key).and_then(Value::as_str) {
+            return Some(s);
+        }
+    }
+    None
+}
+
+/// Extracts an optional string argument from an object by key aliases (ignores positional string).
+pub(crate) fn opt_str_arg<'a>(args: &'a Value, keys: &[&str]) -> Option<&'a str> {
+    for key in keys {
+        if let Some(s) = args.get(*key).and_then(Value::as_str) {
+            return Some(s);
+        }
+    }
+    None
+}
+
+pub(crate) fn u64_arg(args: &Value, keys: &[&str]) -> Option<u64> {
+    for key in keys {
+        if let Some(v) = args.get(*key).and_then(Value::as_u64) {
+            return Some(v);
+        }
+    }
+    None
+}
+
+pub(crate) fn bool_arg(args: &Value, keys: &[&str]) -> Option<bool> {
+    for key in keys {
+        if let Some(v) = args.get(*key).and_then(Value::as_bool) {
+            return Some(v);
+        }
+    }
+    None
+}

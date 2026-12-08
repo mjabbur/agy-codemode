@@ -17,3 +17,9 @@ For a single short file read or single surgical edit, native tools (`read_file`,
 - **Return compact summaries:** `run` enforces an 8 KiB default output cap; filter and aggregate inside the script.
 - **Staging-first:** `tools.writeFile` and `tools.editFile` never touch disk until you explicitly call `apply` after reviewing the diff.
 - **Harmonized with Ripwire CLI:** calling `tools.ripwire.*` inside `run` satisfies the Ripwire-first rule for source code analysis.
+
+## 3. Quick Tool Signatures
+
+- FS: `readFile({ path, startLine?, endLine? } | path)`, `glob({ pattern, cwd?, ignore? } | pattern)`, `grep({ query, path?, isRegex?, maxResults? } | query)`
+- Staging: `writeFile({ path, content })`, `editFile({ path, oldText, newText })`, `getStagedDiff()`, `discardStaged()`
+- Ripwire: `ripwire.map({ path? })`, `ripwire.for({ task, path? })`, `ripwire.grep({ query, path? })`, `ripwire.{callers,callees,uses,impact,around,expand,defs,editCheck}({ symbol, path? })`, `ripwire.qualityDelta({ path? })`
