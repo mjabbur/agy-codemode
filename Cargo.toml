@@ -1,0 +1,22 @@
+[package]
+name = "agy-codemode"
+version = "0.1.0"
+edition = "2024"
+description = "QuickJS native sandbox MCP server with Ripwire code intelligence and atomic staging for Antigravity"
+license = "MIT"
+
+[dependencies]
+rquickjs = { version = "0.15", features = ["macro", "array-buffer"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+ignore = "0.4"
+globset = "0.4"
+similar = "2"
+tempfile = "3"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

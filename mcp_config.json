@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "codemode": {
+      "command": "agy-codemode",
+      "args": ["mcp"]
+    }
+  }
+}
