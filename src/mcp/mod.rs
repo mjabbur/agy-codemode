@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 pub const DEFAULT_MAX_OUTPUT_BYTES: usize = 8 * 1024; // 8 KiB
 pub const MAX_ALLOWED_OUTPUT_BYTES: usize = 32 * 1024; // 32 KiB
-const SERVER_NAME: &str = "agy-codemode";
+const SERVER_NAME: &str = "cm";
 const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub struct McpServerConfig {
@@ -33,13 +33,32 @@ impl McpServerConfig {
 }
 
 pub struct CodemodeServer {
+    config: McpServerConfig,
     sandbox: CodemodeSandbox,
     staging: StagingStore,
     max_output_bytes: usize,
+    client_supports_roots: bool,
+    next_server_req_id: u64,
+    pending_roots_req_id: Option<String>,
 }
 
 impl CodemodeServer {
     pub fn new(config: McpServerConfig) -> Result<Self, String> {
+        let (sandbox, staging) = Self::build_runtime(&config)?;
+        let max_output_bytes = config.max_output_bytes;
+
+        Ok(Self {
+            config,
+            sandbox,
+            staging,
+            max_output_bytes,
+            client_supports_roots: false,
+            next_server_req_id: 1,
+            pending_roots_req_id: None,
+        })
+    }
+
+    fn build_runtime(config: &McpServerConfig) -> Result<(CodemodeSandbox, StagingStore), String> {
         let policy = Arc::new(
             PathPolicy::new(&config.workspace_root).map_err(|e| e.to_string())?,
         );
@@ -52,7 +71,7 @@ impl CodemodeServer {
         tools.extend(create_ripwire_tools(
             policy,
             RipwireConfig {
-                binary_path: config.ripwire_binary,
+                binary_path: config.ripwire_binary.clone(),
                 timeout: None,
             },
         ));
@@ -64,12 +83,24 @@ impl CodemodeServer {
                 ..Default::default()
             },
         );
+        Ok((sandbox, staging))
+    }
 
-        Ok(Self {
-            sandbox,
-            staging,
-            max_output_bytes: config.max_output_bytes,
-        })
+    pub fn reconfigure_workspace(&mut self, new_root: PathBuf) -> Result<(), String> {
+        if !new_root.is_dir() {
+            return Err(format!("workspace root is not a directory: {}", new_root.display()));
+        }
+        let mut next_config = McpServerConfig {
+            workspace_root: new_root,
+            ripwire_binary: self.config.ripwire_binary.clone(),
+            default_timeout_ms: self.config.default_timeout_ms,
+            max_output_bytes: self.config.max_output_bytes,
+        };
+        let (sandbox, staging) = Self::build_runtime(&next_config)?;
+        std::mem::swap(&mut self.config, &mut next_config);
+        self.sandbox = sandbox;
+        self.staging = staging;
+        Ok(())
     }
 
     pub fn run_code(
@@ -107,7 +138,7 @@ impl CodemodeServer {
         if let Ok(diff) = self.staging.get_diff() {
             if !diff.trim().is_empty() {
                 parts.push(format!(
-                    "=== Staged Diff (Pending Approval) ===\n{diff}\n[HINT] Call 'codemode_apply' to write staged changes to disk, or 'codemode_discard' to abort."
+                    "=== Staged Diff (Pending Approval) ===\n{diff}\n[HINT] Call 'apply' to write staged changes to disk, or 'discard' to abort."
                 ));
             }
         }
@@ -161,95 +192,116 @@ impl CodemodeServer {
         }
     }
 
-    pub fn handle_jsonrpc(&self, req: &Value) -> Option<Value> {
-        let method = req.get("method").and_then(Value::as_str).unwrap_or("");
-        let id = req.get("id").cloned();
-
-        // Notifications have no id and expect no response
-        if id.is_none() {
-            return None;
-        }
-        let id = id.unwrap();
-
-        match method {
-            "initialize" => {
-                let client_ver = req
-                    .get("params")
-                    .and_then(|p| p.get("protocolVersion"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("2024-11-05");
-                Some(json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "result": {
-                        "protocolVersion": client_ver,
-                        "capabilities": {
-                            "tools": {}
-                        },
-                        "serverInfo": {
-                            "name": SERVER_NAME,
-                            "version": SERVER_VERSION
-                        }
-                    }
-                }))
+    fn handle_client_response(&mut self, req: &Value) {
+        let Some(resp_id) = req.get("id").and_then(Value::as_str) else {
+            return;
+        };
+        if self.pending_roots_req_id.as_deref() == Some(resp_id) {
+            self.pending_roots_req_id = None;
+            if let Some(root_path) = extract_first_file_root(req) {
+                let _ = self.reconfigure_workspace(root_path);
             }
-            "ping" => Some(json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "result": {}
-            })),
-            "tools/list" => Some(json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "result": {
-                    "tools": tool_definitions()
-                }
-            })),
-            "tools/call" => {
-                let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
-                let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-                let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-
-                let (text, is_error) = match name {
-                    "codemode_run" => {
-                        match args.get("code").and_then(Value::as_str) {
-                            Some(code) => {
-                                let timeout_ms = args.get("timeoutMs").and_then(Value::as_u64);
-                                let max_out = args
-                                    .get("maxOutputBytes")
-                                    .and_then(Value::as_u64)
-                                    .map(|v| v as usize);
-                                self.run_code(code, timeout_ms, max_out)
-                            }
-                            None => ("Missing required string parameter 'code'.".to_string(), true),
-                        }
-                    }
-                    "codemode_apply" => self.apply_staged(),
-                    "codemode_discard" => self.discard_staged(),
-                    other => (format!("Unknown tool: {other}"), true),
-                };
-
-                Some(json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "result": {
-                        "content": [{ "type": "text", "text": text }],
-                        "isError": is_error
-                    }
-                }))
-            }
-            _ => Some(json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "error": {
-                    "code": -32601,
-                    "message": format!("Method not found: {method}")
-                }
-            })),
         }
     }
 
-    pub fn serve_stdio<R: Read, W: Write>(&self, input: R, mut output: W) -> std::io::Result<()> {
+    fn handle_notification(&mut self, method: &str) -> Option<Value> {
+        if !self.client_supports_roots {
+            return None;
+        }
+        if !matches!(
+            method,
+            "notifications/initialized" | "notifications/roots/list_changed"
+        ) {
+            return None;
+        }
+        let req_id = format!("agy-roots-{}", self.next_server_req_id);
+        self.next_server_req_id += 1;
+        self.pending_roots_req_id = Some(req_id.clone());
+        Some(json!({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "method": "roots/list",
+            "params": {}
+        }))
+    }
+
+    fn handle_initialize(&mut self, req: &Value, id: Value) -> Value {
+        let params = req.get("params");
+        self.client_supports_roots = params
+            .and_then(|p| p.get("capabilities"))
+            .and_then(|c| c.get("roots"))
+            .is_some();
+        let client_ver = params
+            .and_then(|p| p.get("protocolVersion"))
+            .and_then(Value::as_str)
+            .unwrap_or("2024-11-05");
+        json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "protocolVersion": client_ver,
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": SERVER_NAME, "version": SERVER_VERSION }
+            }
+        })
+    }
+
+    fn handle_tools_call(&self, req: &Value, id: Value) -> Value {
+        let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
+        let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+        let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+
+        let (text, is_error) = match name {
+            "run" | "codemode_run" => match args.get("code").and_then(Value::as_str) {
+                Some(code) => {
+                    let timeout_ms = args.get("timeoutMs").and_then(Value::as_u64);
+                    let max_out = args
+                        .get("maxOutputBytes")
+                        .and_then(Value::as_u64)
+                        .map(|v| v as usize);
+                    self.run_code(code, timeout_ms, max_out)
+                }
+                None => ("Missing required string parameter 'code'.".to_string(), true),
+            },
+            "apply" | "codemode_apply" => self.apply_staged(),
+            "discard" | "codemode_discard" => self.discard_staged(),
+            other => (format!("Unknown tool: {other}"), true),
+        };
+
+        json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "content": [{ "type": "text", "text": text }],
+                "isError": is_error
+            }
+        })
+    }
+
+    pub fn handle_jsonrpc(&mut self, req: &Value) -> Option<Value> {
+        let Some(method) = req.get("method").and_then(Value::as_str) else {
+            self.handle_client_response(req);
+            return None;
+        };
+        let Some(id) = req.get("id").cloned() else {
+            return self.handle_notification(method);
+        };
+
+        let resp = match method {
+            "initialize" => self.handle_initialize(req, id),
+            "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
+            "tools/list" => json!({ "jsonrpc": "2.0", "id": id, "result": { "tools": tool_definitions() } }),
+            "tools/call" => self.handle_tools_call(req, id),
+            _ => json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": { "code": -32601, "message": format!("Method not found: {method}") }
+            }),
+        };
+        Some(resp)
+    }
+
+    pub fn serve_stdio<R: Read, W: Write>(&mut self, input: R, mut output: W) -> std::io::Result<()> {
         let reader = BufReader::new(input);
         for line in reader.lines() {
             let line = line?;
@@ -281,7 +333,7 @@ impl CodemodeServer {
 fn tool_definitions() -> Value {
     json!([
         {
-            "name": "codemode_run",
+            "name": "run",
             "description": "Execute async JavaScript (ES2023) inside a native QuickJS sandbox with workspace FS (readFile, glob, grep, writeFile, editFile) and Ripwire code-graph tools (ripwire.map/for/callers/callees/uses/impact/around/expand/defs/grep/editCheck/qualityDelta). Mutations are staged in memory; return compact summaries.",
             "inputSchema": {
                 "type": "object",
@@ -307,15 +359,15 @@ fn tool_definitions() -> Value {
             }
         },
         {
-            "name": "codemode_apply",
-            "description": "Atomically write all staged changes from codemode_run to disk (with automatic rollback on failure and POSIX permission preservation).",
+            "name": "apply",
+            "description": "Atomically write all staged changes from run to disk (with automatic rollback on failure and POSIX permission preservation).",
             "inputSchema": {
                 "type": "object",
                 "properties": {}
             }
         },
         {
-            "name": "codemode_discard",
+            "name": "discard",
             "description": "Discard all pending staged changes without modifying disk.",
             "inputSchema": {
                 "type": "object",
@@ -323,6 +375,72 @@ fn tool_definitions() -> Value {
             }
         }
     ])
+}
+
+fn extract_first_file_root(resp: &Value) -> Option<PathBuf> {
+    let roots = resp.get("result")?.get("roots")?.as_array()?;
+    for root in roots {
+        let uri = root.get("uri").and_then(Value::as_str)?;
+        if let Some(path) = file_uri_to_path(uri) {
+            if path.is_dir() {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
+    let rest = uri.strip_prefix("file://")?;
+    let path_part = if let Some(after_localhost) = rest.strip_prefix("localhost") {
+        after_localhost
+    } else {
+        rest
+    };
+    let decoded = percent_decode(path_part)?;
+    #[cfg(windows)]
+    let decoded = {
+        let bytes = decoded.as_bytes();
+        if bytes.len() >= 3 && bytes[0] == b'/' && bytes[2] == b':' {
+            decoded[1..].to_string()
+        } else {
+            decoded
+        }
+    };
+    if decoded.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(decoded))
+}
+
+fn percent_decode(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return None;
+            }
+            let hi = hex_val(bytes[i + 1])?;
+            let lo = hex_val(bytes[i + 2])?;
+            out.push((hi << 4) | lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
 }
 
 fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> String {
@@ -352,13 +470,13 @@ mod tests {
         let dir = TempDir::new().unwrap();
         fs::write(dir.path().join("demo.txt"), "hello world\n").unwrap();
 
-        let srv = CodemodeServer::new(McpServerConfig::new(dir.path().to_path_buf())).unwrap();
+        let mut srv = CodemodeServer::new(McpServerConfig::new(dir.path().to_path_buf())).unwrap();
 
         // M01: initialize + tools/list
         let init = srv
             .handle_jsonrpc(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}}))
             .unwrap();
-        assert_eq!(init["result"]["serverInfo"]["name"], "agy-codemode");
+        assert_eq!(init["result"]["serverInfo"]["name"], "cm");
 
         let list = srv
             .handle_jsonrpc(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}))
@@ -373,7 +491,7 @@ mod tests {
                 "id": 3,
                 "method": "tools/call",
                 "params": {
-                    "name": "codemode_run",
+                    "name": "run",
                     "arguments": {
                         "code": "const txt = await tools.readFile({ path: 'demo.txt' }); await tools.editFile({ path: 'demo.txt', oldText: 'world', newText: 'rust' }); return txt.trim();"
                     }
@@ -392,7 +510,7 @@ mod tests {
                 "jsonrpc": "2.0",
                 "id": 4,
                 "method": "tools/call",
-                "params": { "name": "codemode_apply", "arguments": {} }
+                "params": { "name": "apply", "arguments": {} }
             }))
             .unwrap();
         assert_eq!(apply["result"]["isError"], false);
@@ -413,7 +531,7 @@ mod tests {
                 "jsonrpc": "2.0",
                 "id": 6,
                 "method": "tools/call",
-                "params": { "name": "codemode_discard", "arguments": {} }
+                "params": { "name": "discard", "arguments": {} }
             }))
             .unwrap();
         assert_eq!(disc["result"]["isError"], false);
@@ -426,7 +544,7 @@ mod tests {
                 "id": 7,
                 "method": "tools/call",
                 "params": {
-                    "name": "codemode_run",
+                    "name": "run",
                     "arguments": { "code": "return 'a'.repeat(20000);", "maxOutputBytes": 1024 }
                 }
             }))

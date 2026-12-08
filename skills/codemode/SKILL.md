@@ -2,16 +2,17 @@
 name: codemode
 description: >-
   Execute async JavaScript (ES2023) inside a native Rust + QuickJS sandbox
-  (`agy-codemode`) with workspace filesystem tools, atomic staging, and full
-  Ripwire code-graph integration. Use for multi-file reads, filtered searches,
-  Ripwire+FS pipelines, and atomic batch refactors.
+  (`cm` / MCP `cm_js`: `run`, `apply`, `discard`) with workspace filesystem
+  tools, atomic staging, and full Ripwire code-graph integration. Use for
+  multi-file reads, filtered searches, Ripwire+FS pipelines, and atomic batch
+  refactors.
 ---
 
-# `agy-codemode` (Rust + QuickJS)
+# `cm` — Codemode (Rust + QuickJS)
 
 Run compact async JavaScript scripts locally inside an isolated QuickJS VM with strict heap limits (256 MiB), atomic timeout interruption, linear-time regex (`regex` crate), and atomic staging.
 
-## Tools Available Inside `codemode_run`
+## Tools Available Inside `run`
 
 Both flat (`tools["ripwire.map"]`) and namespaced (`tools.ripwire.map`) forms work.
 
@@ -56,4 +57,4 @@ for (const f of files) {
 return { scanned: files.length, hits };
 ```
 
-After staging edits with `tools.editFile` / `tools.writeFile`, review the unified diff returned by `codemode_run` and call `codemode_apply` (or `codemode_discard`).
+After staging edits with `tools.editFile` / `tools.writeFile`, review the unified diff returned by `run` and call `apply` (or `discard`).

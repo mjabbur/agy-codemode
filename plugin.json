@@ -1,6 +1,6 @@
 {
-  "name": "agy-codemode",
-  "displayName": "Codemode (Rust + QuickJS)",
+  "name": "cm",
+  "displayName": "Codemode (cm)",
   "version": "0.1.0",
   "description": "Native Rust + QuickJS sandbox MCP server with Ripwire code graph and atomic multi-file staging for Antigravity.",
   "suggestedPrompts": [

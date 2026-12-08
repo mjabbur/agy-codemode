@@ -5,6 +5,10 @@ edition = "2024"
 description = "QuickJS native sandbox MCP server with Ripwire code intelligence and atomic staging for Antigravity"
 license = "MIT"
 
+[[bin]]
+name = "cm"
+path = "src/main.rs"
+
 [dependencies]
 rquickjs = { version = "0.15", features = ["macro", "array-buffer"] }
 serde = { version = "1", features = ["derive"] }
