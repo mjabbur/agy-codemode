@@ -4,13 +4,29 @@ description: >-
   Execute async JavaScript (ES2023) inside a native Rust + QuickJS sandbox
   (`cm` / MCP `cm_js`: `run`, `apply`, `discard`) with workspace filesystem
   tools, atomic staging, and full Ripwire code-graph integration. Use for
-  multi-file reads, filtered searches, Ripwire+FS pipelines, and atomic batch
-  refactors.
+  multi-file reads, filtered searches, Ripwire+FS pipelines, and programmatic
+  multi-file refactors — with strict output budgeting to avoid context bloat.
 ---
 
 # `cm` — Codemode (Rust + QuickJS)
 
 Run compact async JavaScript scripts locally inside an isolated QuickJS VM with strict heap limits (256 MiB), atomic timeout interruption, linear-time regex (`regex` crate), and atomic staging.
+
+## When to Use `cm_js` vs. Native Tools
+
+| Task | Best Tool | Why |
+|---|---|---|
+| Read & filter 2+ files, cross-file grep, Ripwire + FS pipelines | **`cm_js` (`run`)** | Filters in QuickJS; keeps raw file contents out of context. |
+| Mechanical/programmatic refactor across 3+ files (renames, regex/loop transforms, bulk imports) | **`cm_js` (`run` → `apply`)** | One atomic batch instead of N tool turns. |
+| Write new files or edit large code blocks (1–3 files) | **Native `edit_file` / `write_file`** | Avoids JS-string escaping overhead and extra tool turns for large new code. |
+| Single short file read or single surgical edit | **Native `read_file` / `edit_file`** | Lower overhead, no JS wrapper needed. |
+
+## Context-Budget Rules (Mandatory)
+
+1. **Target `<= 2 KiB` output for read scripts:** `run` caps output at 8 KiB by default (`maxOutputBytes` up to 32 KiB), but hitting 8 KiB adds ~2.5k–3k tokens per call. Return structured summaries (paths, line numbers, signatures, counts, short excerpts) — never raw file slices.
+2. **Don't echo full diffs unnecessarily:** `run` automatically prints a compact staged stat summary; call `tools.getStagedDiff()` only when you genuinely need to inspect the full unified diff.
+3. **Apply or discard promptly:** Do not leave staged edits hanging across subsequent `run` calls.
+4. **Plain ES2023 only:** No TypeScript type annotations inside `run`.
 
 ## Tools Available Inside `run`
 
@@ -41,20 +57,18 @@ Both flat (`tools["ripwire.map"]`) and namespaced (`tools.ripwire.map`) forms wo
 
 ### Output Helpers
 - `console.log(...)` / `text(...)` and `return <value>`.
-- Output is capped at 8 KiB by default (`maxOutputBytes` up to 32 KiB). Always filter and aggregate inside the script.
 
-## Example: Multi-file Inspection + Atomic Staging
+## Example: Compact Multi-file Inspection
 
 ```javascript
 const files = await tools.glob({ pattern: "src/**/*.rs" });
 const hits = [];
 for (const f of files) {
   const src = await tools.readFile({ path: f });
-  if (src.includes("TODO")) {
-    hits.push({ file: f, count: src.split("TODO").length - 1 });
-  }
+  const count = src.split("TODO").length - 1;
+  if (count > 0) hits.push({ file: f, count });
 }
-return { scanned: files.length, hits };
+return { scanned: files.length, hits: hits.slice(0, 20) };
 ```
 
-After staging edits with `tools.editFile` / `tools.writeFile`, review the unified diff returned by `run` and call `apply` (or `discard`).
+After staging mechanical edits with `tools.editFile` / `tools.writeFile`, review the staged stat summary (or call `tools.getStagedDiff()` if needed) and call `apply` (or `discard`) immediately before running further `cm_js` scripts.
