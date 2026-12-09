@@ -135,10 +135,10 @@ impl CodemodeServer {
             parts.push(msg);
         }
 
-        if let Ok(diff) = self.staging.get_diff() {
-            if !diff.trim().is_empty() {
+        if let Ok(stat) = self.staging.get_stat() {
+            if !stat.trim().is_empty() {
                 parts.push(format!(
-                    "=== Staged Diff (Pending Approval) ===\n{diff}\n[HINT] Call 'apply' to write staged changes to disk, or 'discard' to abort."
+                    "=== Staged Changes (Pending Approval) ===\n{stat}\n[HINT] Call 'apply' to write staged changes to disk, 'discard' to abort, or tools.getStagedDiff() for full diff."
                 ));
             }
         }
@@ -501,7 +501,7 @@ mod tests {
         assert_eq!(run["result"]["isError"], false);
         let text = run["result"]["content"][0]["text"].as_str().unwrap();
         assert!(text.contains("hello world"));
-        assert!(text.contains("+hello rust"));
+        assert!(text.contains("M demo.txt (+1/-1)"));
         assert_eq!(fs::read_to_string(dir.path().join("demo.txt")).unwrap(), "hello world\n");
 
         // M05: codemode_apply persists atomically

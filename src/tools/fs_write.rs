@@ -1,7 +1,7 @@
 use crate::security::{AccessMode, PathPolicy};
 use crate::tools::{opt_str_arg, CodemodeTool, ToolContext};
 use serde_json::{json, Value};
-use similar::TextDiff;
+use similar::{ChangeTag, TextDiff};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
@@ -145,6 +145,38 @@ impl StagingStore {
             }
         }
         Ok(out)
+    }
+
+    pub fn get_stat(&self) -> Result<String, String> {
+        let map = self.entries.lock().map_err(|_| "staging lock poisoned".to_string())?;
+        if map.is_empty() {
+            return Ok(String::new());
+        }
+
+        let mut lines = Vec::new();
+        for entry in map.values() {
+            let rel = self.policy.relative_posix(&entry.path);
+            let old = entry.original_content.as_deref().unwrap_or("");
+            if old == entry.new_content && entry.original_content.is_some() {
+                continue;
+            }
+            let diff = TextDiff::from_lines(old, &entry.new_content);
+            let mut added = 0usize;
+            let mut removed = 0usize;
+            for change in diff.iter_all_changes() {
+                match change.tag() {
+                    ChangeTag::Insert => added += 1,
+                    ChangeTag::Delete => removed += 1,
+                    ChangeTag::Equal => {}
+                }
+            }
+            if entry.original_content.is_some() {
+                lines.push(format!("  M {rel} (+{added}/-{removed})"));
+            } else {
+                lines.push(format!("  A {rel} (+{added})"));
+            }
+        }
+        Ok(lines.join("\n"))
     }
 
     pub fn apply(&self) -> Result<Vec<String>, String> {
