@@ -1,11 +1,11 @@
 {
   "name": "cm",
   "displayName": "Codemode (cm)",
-  "version": "0.1.0",
-  "description": "Native Rust + QuickJS sandbox MCP server with Ripwire code graph and atomic multi-file staging for Antigravity.",
+  "version": "0.2.0",
+  "description": "Zero-MCP CLI-first Rust + QuickJS sandbox (`cm run`) with built-in `lib.*` & `lib.rw.*` Ripwire helpers and atomic multi-file staging for Antigravity.",
   "suggestedPrompts": [
-    "Map this repository architecture with ripwire.map and summarize the top subsystems",
-    "Compute blast radius and callers before refactoring this symbol",
-    "Stage a coordinated multi-file refactor and review the unified diff"
+    "Map this repository architecture with `cm run 'return lib.rw.orient()'`",
+    "Compute blast radius and callers with `cm run 'return lib.rw.blast(\"SYMBOL\")'`",
+    "Run a mechanical multi-file refactor with `cm run --apply` and `lib.batchReplace`"
   ]
 }

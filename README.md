@@ -1,6 +1,6 @@
 # agy-codemode (`cm`)
 
-Native Rust + QuickJS (`rquickjs`) MCP server (`cm_js`: `run`, `apply`, `discard`) and Antigravity plugin (`cm`) for token-efficient multi-file exploration, Ripwire code-graph composition, and atomic staging refactors.
+Native zero-MCP Rust + QuickJS (`rquickjs`) CLI (`cm run`) and Antigravity plugin (`cm`) with built-in `lib.*` FS/search/batch helpers and `lib.rw.*` Ripwire code-intelligence helpers for token-efficient multi-file exploration and atomic mechanical refactors.
 
 ## Highlights
 
@@ -9,8 +9,8 @@ Native Rust + QuickJS (`rquickjs`) MCP server (`cm_js`: `run`, `apply`, `discard
 - **Security & PathPolicy**: strict workspace containment (case-sensitive on POSIX, Win32 device/ADS/8.3 guards under `cfg(windows)`), symlink escape prevention, `.git`/`.ssh`/`.aws` and secret file (`.env*`, `*.pem`, `*.key`, `id_rsa*`) blocking.
 - **Fast, ReDoS-immune FS tools**: `readFile` (byte offset/limit or `startLine`/`endLine`), `glob` (`ignore` + `globset`), `grep` (linear-time `regex` crate).
 - **Atomic Staging-first writes**: `writeFile`, `editFile`, `getStagedDiff` (`similar` unified diff), `apply` (atomic temp+rename with rollback and POSIX permission preservation), and `discard`.
-- **Full Ripwire integration (12 verbs)**: `map`, `for`, `callers`, `callees`, `uses`, `impact`, `around`, `expand`, `defs`, `grep`, `editCheck`, `qualityDelta`.
-- **Bounded output**: 8 KiB default output cap on `run` to prevent accidental context bloat.
+- **Built-in `lib.*` & `lib.rw.*` stdlib**: `slices`, `aroundLine`, `grepSummary`, `grepContext`, `scanFiles`, `batchReplace`, plus Ripwire two-pass & gate helpers (`orient`, `locate`, `inspect`, `blast`, `grep`, `check`) that strip XML legend comments automatically.
+- **Bounded output**: 4 KiB default output cap on `run` (`--max-output` up to 32 KiB) to prevent context bloat.
 
 ## Build & Install
 
@@ -22,9 +22,13 @@ install -m 0755 target/release/cm ~/.local/bin/cm
 ## CLI Usage
 
 ```bash
-# Run as MCP stdio server (default)
-cm mcp --workspace /path/to/repo
+# Run a one-shot JS script locally (4 KiB default output cap)
+cm run --workspace /path/to/repo 'return lib.rw.orient()'
 
-# Run a one-shot JS script locally
-cm run --workspace /path/to/repo 'return (await tools.glob({ pattern: "**/*.rs" })).length;'
+# Multi-line script via stdin + apply staged edits atomically
+cm run --apply - <<'EOF'
+return lib.batchReplace("src/**/*.rs", "old_fn", "new_fn");
+EOF
+
+# Optional flags: --max-output BYTES | --timeout MS
 ```

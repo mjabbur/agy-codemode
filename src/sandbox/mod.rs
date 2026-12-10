@@ -250,15 +250,18 @@ impl CodemodeSandbox {
                 .set("__codemode_call", call_fn)
                 .map_err(|e| format!("failed to set __codemode_call: {e}"))?;
 
-            // Load prelude (tools proxy, console, text)
+            // Load prelude (tools proxy, console, text) + embedded stdlib (lib, lib.rw)
             let prelude = build_prelude(&tool_names_json);
             js.eval::<(), _>(prelude.as_bytes())
                 .catch(&js)
                 .map_err(|e| format!("prelude error: {e}"))?;
+            js.eval::<(), _>(include_str!("stdlib.js").as_bytes())
+                .catch(&js)
+                .map_err(|e| format!("stdlib error: {e}"))?;
 
             // Wrap user script preserving line 1 for accurate error line numbers
             let wrapped = format!(
-                "globalThis.__cm_fn = (async (tools, console, text) => {{{code}\n}});"
+                "globalThis.__cm_fn = (async (tools, console, text, lib) => {{{code}\n}});"
             );
             let mut eval_opts = rquickjs::context::EvalOptions::default();
             eval_opts.global = true;
@@ -272,7 +275,7 @@ impl CodemodeSandbox {
                 globalThis.__cm_done = false;
                 globalThis.__cm_result = null;
                 Promise.resolve()
-                  .then(() => globalThis.__cm_fn(globalThis.__cm_tools, globalThis.__cm_console, globalThis.__cm_text))
+                  .then(() => globalThis.__cm_fn(globalThis.__cm_tools, globalThis.__cm_console, globalThis.__cm_text, globalThis.__cm_lib))
                   .then(
                     (v) => {
                       globalThis.__cm_done = true;

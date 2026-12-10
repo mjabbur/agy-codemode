@@ -9,7 +9,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-pub const DEFAULT_MAX_OUTPUT_BYTES: usize = 8 * 1024; // 8 KiB
+pub const DEFAULT_MAX_OUTPUT_BYTES: usize = 4 * 1024; // 4 KiB
 pub const MAX_ALLOWED_OUTPUT_BYTES: usize = 32 * 1024; // 32 KiB
 const SERVER_NAME: &str = "cm";
 const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");

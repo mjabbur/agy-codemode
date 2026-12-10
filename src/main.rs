@@ -35,7 +35,7 @@ fn main() {
 
 fn print_usage() {
     eprintln!(
-        "Usage:\n  cm [mcp] [--workspace DIR]\n  cm run [--workspace DIR] [--apply] <code | ->\n  cm --version"
+        "Usage:\n  cm run [--workspace DIR] [--apply] [--max-output BYTES] [--timeout MS] <code | ->\n  cm [mcp] [--workspace DIR]\n  cm --version"
     );
 }
 
@@ -115,34 +115,65 @@ fn run_mcp(ws_flag: Option<PathBuf>) {
     }
 }
 
-fn run_cli(args: &[String]) {
-    let mut ws: Option<PathBuf> = None;
-    let mut apply = false;
-    let mut code_arg: Option<String> = None;
+struct RunArgs {
+    ws: Option<PathBuf>,
+    apply: bool,
+    max_output: Option<usize>,
+    timeout_ms: Option<u64>,
+    code_arg: Option<String>,
+}
 
+fn parse_run_args(args: &[String]) -> RunArgs {
+    let mut out = RunArgs {
+        ws: None,
+        apply: false,
+        max_output: None,
+        timeout_ms: None,
+        code_arg: None,
+    };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--workspace" if i + 1 < args.len() => {
-                ws = Some(PathBuf::from(&args[i + 1]));
+                out.ws = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
             }
             "--apply" => {
-                apply = true;
+                out.apply = true;
                 i += 1;
             }
+            "--max-output" if i + 1 < args.len() => {
+                out.max_output = args[i + 1].parse::<usize>().ok();
+                i += 2;
+            }
+            "--timeout" if i + 1 < args.len() => {
+                out.timeout_ms = args[i + 1].parse::<u64>().ok();
+                i += 2;
+            }
             other if other.starts_with("--workspace=") => {
-                ws = Some(PathBuf::from(other.trim_start_matches("--workspace=")));
+                out.ws = Some(PathBuf::from(other.trim_start_matches("--workspace=")));
+                i += 1;
+            }
+            other if other.starts_with("--max-output=") => {
+                out.max_output = other.trim_start_matches("--max-output=").parse::<usize>().ok();
+                i += 1;
+            }
+            other if other.starts_with("--timeout=") => {
+                out.timeout_ms = other.trim_start_matches("--timeout=").parse::<u64>().ok();
                 i += 1;
             }
             other => {
-                code_arg = Some(other.to_string());
+                out.code_arg = Some(other.to_string());
                 i += 1;
             }
         }
     }
+    out
+}
 
-    let code = match code_arg.as_deref() {
+fn run_cli(args: &[String]) {
+    let parsed = parse_run_args(args);
+    let code = match parsed.code_arg.as_deref() {
         Some("-") => {
             let mut buf = String::new();
             if let Err(e) = io::stdin().read_to_string(&mut buf) {
@@ -158,7 +189,7 @@ fn run_cli(args: &[String]) {
         }
     };
 
-    let server = match CodemodeServer::new(McpServerConfig::new(resolve_workspace(ws))) {
+    let server = match CodemodeServer::new(McpServerConfig::new(resolve_workspace(parsed.ws))) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("init error: {e}");
@@ -166,12 +197,12 @@ fn run_cli(args: &[String]) {
         }
     };
 
-    let (out, is_err) = server.run_code(&code, None, None);
+    let (out, is_err) = server.run_code(&code, parsed.timeout_ms, parsed.max_output);
     println!("{out}");
     if is_err {
         process::exit(1);
     }
-    if apply {
+    if parsed.apply {
         let (apply_out, apply_err) = server.apply_staged();
         println!("{apply_out}");
         if apply_err {
