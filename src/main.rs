@@ -134,7 +134,7 @@ fn parse_run_args(args: &[String]) -> RunArgs {
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--workspace" if i + 1 < args.len() => {
+            "--workspace" | "--cwd" if i + 1 < args.len() => {
                 out.ws = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
             }
@@ -152,6 +152,10 @@ fn parse_run_args(args: &[String]) -> RunArgs {
             }
             other if other.starts_with("--workspace=") => {
                 out.ws = Some(PathBuf::from(other.trim_start_matches("--workspace=")));
+                i += 1;
+            }
+            other if other.starts_with("--cwd=") => {
+                out.ws = Some(PathBuf::from(other.trim_start_matches("--cwd=")));
                 i += 1;
             }
             other if other.starts_with("--max-output=") => {

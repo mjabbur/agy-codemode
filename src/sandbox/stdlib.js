@@ -24,17 +24,82 @@
     return lines.map((line, i) => `${startLine + i}: ${line}`).join("\n");
   }
 
-  function slices(specs) {
+  function looksLikeDir(s) {
+    if (typeof s !== "string" || !s) return false;
+    return s === "." || s === ".." || s.includes("/") || s.startsWith("repos");
+  }
+
+  function read(pathOrSpec, opts) {
+    if (typeof pathOrSpec === "object" && pathOrSpec !== null) {
+      const p = pathOrSpec.path ?? pathOrSpec.file;
+      return tools.readFile({
+        path: p,
+        startLine: pathOrSpec.startLine ?? pathOrSpec.start,
+        endLine: pathOrSpec.endLine ?? pathOrSpec.end,
+      });
+    }
+    const o = opts || {};
+    return tools.readFile({
+      path: pathOrSpec,
+      startLine: o.startLine ?? o.start,
+      endLine: o.endLine ?? o.end,
+    });
+  }
+
+  function readJson(path) {
+    return JSON.parse(read(path));
+  }
+
+  function glob(patternOrDir, opts) {
+    const o = opts || {};
+    const raw = String(patternOrDir || "**/*");
+    const hasMeta = /[*?\[{]/.test(raw);
+    const files = hasMeta
+      ? tools.glob({ pattern: raw, cwd: o.cwd ?? o.dir, ignore: o.ignore })
+      : tools.glob({ pattern: "**/*", cwd: raw, ignore: o.ignore });
+    let out = Array.isArray(files) ? files : [];
+    if (o.maxDepth !== undefined) {
+      const maxD = Math.max(0, Number(o.maxDepth) || 0);
+      const prefix = !hasMeta && raw !== "." ? raw.replace(/\/+$/, "") + "/" : "";
+      out = out.filter((f) => {
+        const rel = prefix && f.startsWith(prefix) ? f.slice(prefix.length) : f;
+        return rel.split("/").length - 1 <= maxD;
+      });
+    }
+    if (o.limit !== undefined) {
+      out = out.slice(0, Math.max(1, Number(o.limit) || 50));
+    }
+    return out;
+  }
+
+  function tree(dir, opts) {
+    const o = opts || {};
+    const maxDepth = Math.max(1, Number(o.maxDepth ?? 3) || 3);
+    const limit = Math.max(1, Number(o.limit ?? 120) || 120);
+    const files = glob(dir || ".", { maxDepth, ignore: o.ignore });
+    return {
+      dir: dir || ".",
+      total: files.length,
+      truncated: files.length > limit,
+      files: files.slice(0, limit),
+    };
+  }
+
+  function slices(specs, startArg, endArg) {
+    if (typeof specs === "string") {
+      specs = [{ path: specs, start: startArg, end: endArg }];
+    }
     if (!Array.isArray(specs)) {
-      throw new TypeError("lib.slices expects an array of { path, start?, end? } specs");
+      throw new TypeError("lib.slices expects an array of { path, start?, end? } specs or (path, start?, end?)");
     }
     return specs.map((spec) => {
       const s = typeof spec === "string" ? { path: spec } : spec;
+      const p = s.path ?? s.file;
       const start = Math.max(1, Number(s.start ?? s.startLine ?? 1) || 1);
       const end = Number(s.end ?? s.endLine ?? start + 79) || start + 79;
-      const raw = tools.readFile({ path: s.path, startLine: start, endLine: end });
+      const raw = tools.readFile({ path: p, startLine: start, endLine: end });
       return {
-        path: s.path,
+        path: p,
         start,
         end,
         text: numberLines(raw, start),
@@ -57,16 +122,43 @@
     };
   }
 
-  function grepSummary(query, opts) {
-    const o = opts || {};
+  function normalizeGrepArgs(a, b, c) {
+    // Supports (query, opts?) OR (dir, query, opts?)
+    let query = a;
+    let opts = b;
+    if (typeof b === "string" || b instanceof RegExp) {
+      opts = Object.assign({ path: a }, typeof c === "object" && c !== null ? c : {});
+      if (typeof c === "number") opts.radius = c;
+      query = b;
+    }
+    const o = opts && typeof opts === "object" ? opts : {};
+    const isRegex = query instanceof RegExp || Boolean(o.isRegex);
+    const qStr = query instanceof RegExp ? query.source : String(query);
+    const caseSensitive =
+      query instanceof RegExp
+        ? !query.flags.includes("i")
+        : o.caseSensitive !== undefined
+          ? Boolean(o.caseSensitive)
+          : true;
+    return {
+      query: qStr,
+      path: o.path ?? o.dir ?? o.cwd,
+      isRegex,
+      caseSensitive,
+      opts: o,
+    };
+  }
+
+  function grepSummary(a, b, c) {
+    const { query, path, isRegex, caseSensitive, opts: o } = normalizeGrepArgs(a, b, c);
     const maxFiles = Math.max(1, Number(o.maxFiles ?? 15) || 15);
     const maxPerFile = Math.max(1, Number(o.maxPerFile ?? 3) || 3);
-    const maxResults = Math.max(1, Number(o.maxResults ?? 200) || 200);
+    const maxResults = Math.max(1, Number(o.maxResults ?? o.maxMatches ?? 200) || 200);
     const hits = tools.grep({
       query,
-      path: o.path,
-      isRegex: Boolean(o.isRegex),
-      caseSensitive: o.caseSensitive !== undefined ? Boolean(o.caseSensitive) : true,
+      path,
+      isRegex,
+      caseSensitive,
       maxResults,
     });
     const byFile = new Map();
@@ -95,15 +187,15 @@
     };
   }
 
-  function grepContext(query, opts) {
-    const o = opts || {};
+  function grepContext(a, b, c) {
+    const { query, path, isRegex, caseSensitive, opts: o } = normalizeGrepArgs(a, b, c);
     const radius = Math.max(0, Number(o.radius ?? 3) || 3);
-    const maxHits = Math.max(1, Number(o.maxHits ?? 10) || 10);
+    const maxHits = Math.max(1, Number(o.maxHits ?? o.maxMatches ?? 10) || 10);
     const hits = tools.grep({
       query,
-      path: o.path,
-      isRegex: Boolean(o.isRegex),
-      caseSensitive: o.caseSensitive !== undefined ? Boolean(o.caseSensitive) : true,
+      path,
+      isRegex,
+      caseSensitive,
       maxResults: maxHits,
     });
     return hits.map((h) => {
@@ -118,10 +210,80 @@
     });
   }
 
+  function parseMarkdownHeadings(text) {
+    const lines = String(text || "").split("\n");
+    const headings = [];
+    let inFence = false;
+    for (let i = 0; i < lines.length; i++) {
+      const ln = lines[i];
+      if (/^\s*```/.test(ln)) {
+        inFence = !inFence;
+        continue;
+      }
+      if (inFence) continue;
+      const m = ln.match(/^(#{1,4})\s+(.+?)\s*$/);
+      if (m) {
+        headings.push({
+          level: m[1].length,
+          line: i + 1,
+          endLine: lines.length,
+          title: m[2].replace(/\s+#+\s*$/, ""),
+        });
+      }
+    }
+    for (let i = 0; i < headings.length; i++) {
+      for (let j = i + 1; j < headings.length; j++) {
+        if (headings[j].level <= headings[i].level) {
+          headings[i].endLine = headings[j].line - 1;
+          break;
+        }
+      }
+    }
+    return { lines, headings };
+  }
+
+  function toc(path) {
+    const { headings } = parseMarkdownHeadings(read(path));
+    return headings;
+  }
+
+  function sections(path, query, opts) {
+    const o = opts || {};
+    const maxSections = Math.max(1, Number(o.maxSections ?? 3) || 3);
+    const maxLines = Math.max(10, Number(o.maxLines ?? 120) || 120);
+    const { lines, headings } = parseMarkdownHeadings(read(path));
+    const rx = query instanceof RegExp ? query : new RegExp(String(query || ""), "i");
+    const matched = headings.filter((h) => rx.test(h.title));
+    return {
+      path,
+      matched: matched.length,
+      sections: matched.slice(0, maxSections).map((h) => {
+        const end = Math.min(h.endLine, h.line + maxLines - 1);
+        const body = lines.slice(h.line - 1, end).join("\n");
+        return {
+          title: h.title,
+          level: h.level,
+          start: h.line,
+          end,
+          truncated: end < h.endLine,
+          text: numberLines(body, h.line),
+        };
+      }),
+    };
+  }
+
   function scanFiles(pattern, fn, opts) {
     const o = opts || {};
     const limit = Math.max(1, Number(o.limit ?? 20) || 20);
-    const files = tools.glob({ pattern, cwd: o.cwd, ignore: o.ignore });
+    const files = glob(pattern, { cwd: o.cwd, ignore: o.ignore });
+    if (typeof fn !== "function") {
+      return {
+        scanned: files.length,
+        matched: files.length,
+        truncated: files.length > limit,
+        results: files.slice(0, limit),
+      };
+    }
     const results = [];
     let matched = 0;
     for (const file of files) {
@@ -190,11 +352,38 @@
     };
   }
 
+  function normalizeRwQuery(a, b, c, defaultLim) {
+    let query = a;
+    let target = ".";
+    let lim = defaultLim;
+    if (typeof b === "object" && b !== null) {
+      target = b.path ?? b.dir ?? ".";
+      lim = Math.max(1, Number(b.limit ?? b.max ?? defaultLim) || defaultLim);
+    } else if (typeof b === "string") {
+      if (looksLikeDir(a) && !looksLikeDir(b)) {
+        target = a;
+        query = b;
+        if (typeof c === "object" && c !== null) {
+          lim = Math.max(1, Number(c.limit ?? c.max ?? defaultLim) || defaultLim);
+        } else if (c !== undefined) {
+          lim = Math.max(1, Number(c) || defaultLim);
+        }
+      } else {
+        target = b || ".";
+        if (c !== undefined) lim = Math.max(1, Number(c) || defaultLim);
+      }
+    } else if (typeof b === "number") {
+      lim = Math.max(1, b);
+    }
+    return { query: String(query), target, lim };
+  }
+
   const rw = {
-    orient(path, maxTokens, limit) {
+    orient(path, maxTokensOrOpts, limit) {
       const target = path || ".";
-      const mt = Math.max(200, Number(maxTokens ?? 2000) || 2000);
-      const lim = Math.max(1, Number(limit ?? 20) || 20);
+      const isObj = typeof maxTokensOrOpts === "object" && maxTokensOrOpts !== null;
+      const mt = Math.max(200, Number(isObj ? maxTokensOrOpts.maxTokens : maxTokensOrOpts ?? 2000) || 2000);
+      const lim = Math.max(1, Number(isObj ? maxTokensOrOpts.limit : limit ?? 20) || 20);
       const m = tools.ripwire.map({ path: target, maxTokens: mt, json: true });
       if (typeof m === "string") return stripXmlComments(m);
       const rows = Array.isArray(m.r) ? m.r : [];
@@ -212,9 +401,8 @@
       };
     },
 
-    locate(task, path, limit) {
-      const target = path || ".";
-      const lim = Math.max(1, Number(limit ?? 15) || 15);
+    locate(a, b, c) {
+      const { query: task, target, lim } = normalizeRwQuery(a, b, c, 15);
       const res = tools.ripwire.for({ task, path: target, signaturesOnly: true, json: true });
       if (typeof res === "string") return stripXmlComments(res);
       const sigs = Array.isArray(res.sigs) ? res.sigs : [];
@@ -231,6 +419,31 @@
           sig: s.sig,
         })),
       };
+    },
+
+    open(a, b, c) {
+      const { query: task, target } = normalizeRwQuery(a, b, c, 3);
+      const opts = typeof c === "object" && c !== null ? c : (typeof b === "object" && b !== null ? b : {});
+      const topN = Math.max(1, Number(opts.top ?? opts.limit ?? 3) || 3);
+      const maxLines = Math.max(10, Number(opts.maxLines ?? 80) || 80);
+      const loc = rw.locate(task, target, topN);
+      if (typeof loc === "string" || !Array.isArray(loc.items)) return loc;
+      const prefix = target && target !== "." ? target.replace(/\/+$/, "") + "/" : "";
+      const opened = loc.items.slice(0, topN).map((it) => {
+        const filePath = it.file && !it.file.startsWith(prefix) && prefix ? prefix + it.file : it.file;
+        const start = Math.max(1, Number(it.line) || 1);
+        const end = Math.min(Number(it.endLine) || start + maxLines - 1, start + maxLines - 1);
+        const raw = tools.readFile({ path: filePath, startLine: start, endLine: end });
+        return {
+          sym: it.sym,
+          file: filePath,
+          line: start,
+          endLine: end,
+          sig: it.sig,
+          text: numberLines(raw, start),
+        };
+      });
+      return { task, path: target, totalLocated: loc.total, opened };
     },
 
     inspect(symbol, path) {
@@ -295,9 +508,8 @@
       };
     },
 
-    grep(query, path, limit) {
-      const target = path || ".";
-      const lim = Math.max(1, Number(limit ?? 15) || 15);
+    grep(a, b, c) {
+      const { query, target, lim } = normalizeRwQuery(a, b, c, 15);
       const raw = stripXmlComments(tools.ripwire.grep({ query, path: target }));
       const hits = [];
       const fileRe = /<f\s+([^>]+)>([\s\S]*?)<\/f>/g;
@@ -375,9 +587,75 @@
         editChecks,
       };
     },
+
+    multiCheck(dirs) {
+      if (!Array.isArray(dirs)) throw new TypeError("lib.rw.multiCheck expects an array of directories");
+      const repos = dirs.map((dir) => {
+        const res = rw.check(dir);
+        return {
+          dir,
+          ok: res.ok,
+          gating: res.gating,
+          regressionsCount: res.regressions.length,
+          ...(res.regressions.length > 0 ? { regressions: res.regressions } : {}),
+        };
+      });
+      return {
+        ok: repos.every((r) => r.ok),
+        totalGating: repos.reduce((sum, r) => sum + r.gating, 0),
+        repos,
+      };
+    },
+  };
+
+  const git = {
+    status(path) {
+      return tools.git.status({ path: path || "." });
+    },
+    diffStat(path, opts) {
+      const o = typeof path === "object" && path !== null ? path : Object.assign({ path: path || "." }, opts || {});
+      return tools.git.diffStat(o);
+    },
+    log(path, limitOrOpts) {
+      const base = typeof path === "object" && path !== null ? path : { path: path || "." };
+      const extra = typeof limitOrOpts === "number" ? { limit: limitOrOpts } : (limitOrOpts || {});
+      return tools.git.log(Object.assign({}, base, extra));
+    },
+    changedFiles(path, opts) {
+      const o = typeof path === "object" && path !== null ? path : Object.assign({ path: path || "." }, opts || {});
+      return tools.git.changedFiles(o);
+    },
+    multiStatus(dirs, opts) {
+      if (!Array.isArray(dirs)) throw new TypeError("lib.git.multiStatus expects an array of directories");
+      const logN = Math.max(0, Number(opts?.log ?? 1) || 0);
+      return dirs.map((dir) => {
+        const st = tools.git.status({ path: dir });
+        const out = {
+          dir,
+          branch: st.branch,
+          clean: st.clean,
+          staged: st.staged,
+          unstaged: st.unstaged,
+          untracked: st.untracked,
+        };
+        if (logN > 0) {
+          const lg = tools.git.log({ path: dir, limit: logN });
+          out.recent = lg.commits;
+        }
+        return out;
+      });
+    },
   };
 
   const lib = Object.freeze({
+    read,
+    readFile: read,
+    readJson,
+    glob,
+    listFiles: glob,
+    tree,
+    toc,
+    sections,
     slices,
     aroundLine,
     grepSummary,
@@ -385,6 +663,7 @@
     scanFiles,
     batchReplace,
     rw: Object.freeze(rw),
+    git: Object.freeze(git),
   });
 
   globalThis.__cm_lib = lib;

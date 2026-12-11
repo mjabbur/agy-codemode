@@ -2,6 +2,7 @@ use crate::sandbox::{CodemodeSandbox, SandboxOptions};
 use crate::security::PathPolicy;
 use crate::tools::fs_read::create_fs_read_tools;
 use crate::tools::fs_write::{create_fs_write_tools, StagingStore};
+use crate::tools::git::create_git_tools;
 use crate::tools::ripwire::{create_ripwire_tools, RipwireConfig};
 use crate::tools::CodemodeTool;
 use serde_json::{json, Value};
@@ -68,6 +69,7 @@ impl CodemodeServer {
         let mut tools: Vec<Arc<dyn CodemodeTool>> = Vec::new();
         tools.extend(create_fs_read_tools(Arc::clone(&policy)));
         tools.extend(create_fs_write_tools(staging.clone()));
+        tools.extend(create_git_tools(Arc::clone(&policy)));
         tools.extend(create_ripwire_tools(
             policy,
             RipwireConfig {

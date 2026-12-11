@@ -1,11 +1,11 @@
 {
   "name": "cm",
   "displayName": "Codemode (cm)",
-  "version": "0.2.0",
-  "description": "Zero-MCP CLI-first Rust + QuickJS sandbox (`cm run`) with built-in `lib.*` & `lib.rw.*` Ripwire helpers and atomic multi-file staging for Antigravity.",
+  "version": "0.3.0",
+  "description": "Zero-MCP CLI-first Rust + QuickJS sandbox (`cm run`) with built-in `lib.*` FS/docs helpers, `lib.rw.*` Ripwire helpers, `lib.git.*` read-only git helpers, and atomic multi-file staging for Antigravity.",
   "suggestedPrompts": [
     "Map this repository architecture with `cm run 'return lib.rw.orient()'`",
-    "Compute blast radius and callers with `cm run 'return lib.rw.blast(\"SYMBOL\")'`",
-    "Run a mechanical multi-file refactor with `cm run --apply` and `lib.batchReplace`"
+    "Locate and open top functions with `cm run 'return lib.rw.open(\"SYMBOL_OR_TASK\")'`",
+    "Inspect multi-repo git status with `cm run 'return lib.git.multiStatus([\"repos/a\",\"repos/b\"])'`"
   ]
 }

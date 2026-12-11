@@ -1,5 +1,6 @@
 pub mod fs_read;
 pub mod fs_write;
+pub mod git;
 pub mod ripwire;
 
 use serde_json::Value;
