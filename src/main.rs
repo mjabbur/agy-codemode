@@ -35,7 +35,7 @@ fn main() {
 
 fn print_usage() {
     eprintln!(
-        "Usage:\n  cm run [--workspace DIR] [--apply] [--max-output BYTES] [--timeout MS] <code | ->\n  cm [mcp] [--workspace DIR]\n  cm --version"
+        "Usage:\n  cm run [--workspace DIR] [--apply] [--verbose] [--max-output BYTES] [--timeout MS] <code | ->\n  cm [mcp] [--workspace DIR]\n  cm --version"
     );
 }
 
@@ -118,6 +118,7 @@ fn run_mcp(ws_flag: Option<PathBuf>) {
 struct RunArgs {
     ws: Option<PathBuf>,
     apply: bool,
+    verbose: bool,
     max_output: Option<usize>,
     timeout_ms: Option<u64>,
     code_arg: Option<String>,
@@ -127,6 +128,7 @@ fn parse_run_args(args: &[String]) -> RunArgs {
     let mut out = RunArgs {
         ws: None,
         apply: false,
+        verbose: false,
         max_output: None,
         timeout_ms: None,
         code_arg: None,
@@ -140,6 +142,10 @@ fn parse_run_args(args: &[String]) -> RunArgs {
             }
             "--apply" => {
                 out.apply = true;
+                i += 1;
+            }
+            "--verbose" | "-v" => {
+                out.verbose = true;
                 i += 1;
             }
             "--max-output" if i + 1 < args.len() => {
@@ -201,7 +207,7 @@ fn run_cli(args: &[String]) {
         }
     };
 
-    let (out, is_err) = server.run_code(&code, parsed.timeout_ms, parsed.max_output);
+    let (out, is_err) = server.run_code_with_options(&code, parsed.timeout_ms, parsed.max_output, parsed.verbose);
     println!("{out}");
     if is_err {
         process::exit(1);

@@ -60,7 +60,17 @@
     let out = Array.isArray(files) ? files : [];
     if (o.maxDepth !== undefined) {
       const maxD = Math.max(0, Number(o.maxDepth) || 0);
-      const prefix = !hasMeta && raw !== "." ? raw.replace(/\/+$/, "") + "/" : "";
+      let prefix = "";
+      if (!hasMeta && raw !== ".") {
+        prefix = raw.replace(/\/+$/, "") + "/";
+      } else if (hasMeta) {
+        const metaIdx = raw.search(/[*?\[{]/);
+        const staticHead = raw.slice(0, metaIdx);
+        const lastSlash = staticHead.lastIndexOf("/");
+        if (lastSlash >= 0) {
+          prefix = staticHead.slice(0, lastSlash + 1);
+        }
+      }
       out = out.filter((f) => {
         const rel = prefix && f.startsWith(prefix) ? f.slice(prefix.length) : f;
         return rel.split("/").length - 1 <= maxD;
@@ -149,18 +159,36 @@
     };
   }
 
+  function utf8Bytes(str) {
+    let bytes = 0;
+    const s = String(str || "");
+    for (let i = 0; i < s.length; i++) {
+      const code = s.charCodeAt(i);
+      if (code < 0x80) bytes += 1;
+      else if (code < 0x800) bytes += 2;
+      else if (code >= 0xd800 && code <= 0xdbff && i + 1 < s.length) {
+        bytes += 4;
+        i++;
+      } else bytes += 3;
+    }
+    return bytes;
+  }
+
   function grepSummary(a, b, c) {
     const { query, path, isRegex, caseSensitive, opts: o } = normalizeGrepArgs(a, b, c);
     const maxFiles = Math.max(1, Number(o.maxFiles ?? 15) || 15);
     const maxPerFile = Math.max(1, Number(o.maxPerFile ?? 3) || 3);
     const maxResults = Math.max(1, Number(o.maxResults ?? o.maxMatches ?? 200) || 200);
-    const hits = tools.grep({
+    const raw = tools.grep({
       query,
       path,
       isRegex,
       caseSensitive,
       maxResults,
+      withMeta: true,
     });
+    const hits = Array.isArray(raw) ? raw : raw.matches || [];
+    const hitTruncated = Array.isArray(raw) ? false : Boolean(raw.truncated);
     const byFile = new Map();
     for (const h of hits) {
       let entry = byFile.get(h.file);
@@ -179,12 +207,44 @@
     const sorted = Array.from(byFile.values()).sort(
       (a, b) => b.count - a.count || a.file.localeCompare(b.file)
     );
-    return {
+    const res = {
       query,
       totalHits: hits.length,
       totalFiles: sorted.length,
+      truncated: hitTruncated || sorted.length > maxFiles,
       files: sorted.slice(0, maxFiles),
     };
+    if (hits.length === 0 && !isRegex && o.isRegex === undefined && /(\||\\b|\\d|\\s|\\w|\.\*|\.\+)/.test(query)) {
+      res.hint = "0 literal matches; query looks like a regex — pass /regex/ or {isRegex: true}";
+    }
+    return res;
+  }
+
+  function grepCount(a, b, c) {
+    const { query, path, isRegex, caseSensitive, opts: o } = normalizeGrepArgs(a, b, c);
+    const maxResults = Math.max(1, Number(o.maxResults ?? o.maxMatches ?? 1000) || 1000);
+    const raw = tools.grep({
+      query,
+      path,
+      isRegex,
+      caseSensitive,
+      maxResults,
+      withMeta: true,
+    });
+    const hits = Array.isArray(raw) ? raw : raw.matches || [];
+    const files = new Set(hits.map((h) => h.file));
+    return {
+      query,
+      count: hits.length,
+      files: files.size,
+      truncated: Array.isArray(raw) ? false : Boolean(raw.truncated),
+    };
+  }
+
+  function multiGrep(queries, opts) {
+    if (!Array.isArray(queries)) throw new TypeError("lib.multiGrep expects an array of queries");
+    const o = typeof opts === "string" ? { path: opts } : (opts || {});
+    return queries.map((q) => grepSummary(q, o));
   }
 
   function grepContext(a, b, c) {
@@ -211,7 +271,9 @@
   }
 
   function parseMarkdownHeadings(text) {
-    const lines = String(text || "").split("\n");
+    const normalized = String(text || "").replace(/\r\n/g, "\n");
+    const stripped = normalized.endsWith("\n") ? normalized.slice(0, -1) : normalized;
+    const lines = stripped.length === 0 ? [] : stripped.split("\n");
     const headings = [];
     let inFence = false;
     for (let i = 0; i < lines.length; i++) {
@@ -247,28 +309,55 @@
     return headings;
   }
 
+  function formatSectionLines(lines, start, limit, remaining) {
+    const numbered = [];
+    for (let line = start; line <= limit; line++) {
+      const item = `${line}: ${lines[line - 1]}`;
+      const size = utf8Bytes(item) + (numbered.length ? 1 : 0);
+      if (size > remaining) break;
+      remaining -= size;
+      numbered.push(item);
+    }
+    return { numbered, remaining };
+  }
+
   function sections(path, query, opts) {
     const o = opts || {};
     const maxSections = Math.max(1, Number(o.maxSections ?? 3) || 3);
     const maxLines = Math.max(10, Number(o.maxLines ?? 120) || 120);
+    let remaining = o.maxBytes === undefined ? Infinity : Math.max(0, Number(o.maxBytes) || 0);
     const { lines, headings } = parseMarkdownHeadings(read(path));
-    const rx = query instanceof RegExp ? query : new RegExp(String(query || ""), "i");
-    const matched = headings.filter((h) => rx.test(h.title));
-    return {
-      path,
-      matched: matched.length,
-      sections: matched.slice(0, maxSections).map((h) => {
-        const end = Math.min(h.endLine, h.line + maxLines - 1);
-        const body = lines.slice(h.line - 1, end).join("\n");
-        return {
+    const rx = query instanceof RegExp ? new RegExp(query) : new RegExp(String(query || ""), "i");
+    const matched = headings.filter((h) => {
+      rx.lastIndex = 0;
+      return rx.test(h.title);
+    });
+    const out = [];
+    let truncated = matched.length > maxSections;
+    for (const h of matched.slice(0, maxSections)) {
+      const limit = Math.min(h.endLine, h.line + maxLines - 1);
+      const res = formatSectionLines(lines, h.line, limit, remaining);
+      remaining = res.remaining;
+      const end = h.line + res.numbered.length - 1;
+      const shortened = end < h.endLine;
+      if (shortened) truncated = true;
+      if (res.numbered.length > 0) {
+        out.push({
           title: h.title,
           level: h.level,
           start: h.line,
           end,
-          truncated: end < h.endLine,
-          text: numberLines(body, h.line),
-        };
-      }),
+          truncated: shortened,
+          text: res.numbered.join("\n"),
+        });
+      }
+      if (end < limit) break;
+    }
+    return {
+      path,
+      matched: matched.length,
+      truncated,
+      sections: out,
     };
   }
 
@@ -588,6 +677,15 @@
       };
     },
 
+    connect(symbols, path) {
+      if (!Array.isArray(symbols) || symbols.length < 2) {
+        throw new TypeError("lib.rw.connect expects an array of 2 to 16 symbol names");
+      }
+      const target = path || ".";
+      const raw = stripXmlComments(tools.ripwire.connect({ symbols, path: target }));
+      return { symbols, path: target, output: raw };
+    },
+
     multiCheck(dirs) {
       if (!Array.isArray(dirs)) throw new TypeError("lib.rw.multiCheck expects an array of directories");
       const repos = dirs.map((dir) => {
@@ -615,6 +713,13 @@
     diffStat(path, opts) {
       const o = typeof path === "object" && path !== null ? path : Object.assign({ path: path || "." }, opts || {});
       return tools.git.diffStat(o);
+    },
+    diff(path, opts) {
+      const o = typeof path === "object" && path !== null ? path : Object.assign({ path: path || "." }, opts || {});
+      return tools.git.diff(o);
+    },
+    worktrees(path) {
+      return tools.git.worktrees({ path: path || "." });
     },
     log(path, limitOrOpts) {
       const base = typeof path === "object" && path !== null ? path : { path: path || "." };
@@ -647,6 +752,30 @@
     },
   };
 
+  function text(input) {
+    if (typeof input === "string") return input;
+    if (input === null || input === undefined) return "";
+    const items = Array.isArray(input) ? input : [input];
+    return items
+      .map((item) => {
+        if (typeof item === "string") return item;
+        if (!item || typeof item !== "object") return String(item);
+        const p = item.path ?? item.file ?? "";
+        const body = item.text ?? item.snippet ?? item.content;
+        if (typeof body === "string") {
+          const range =
+            item.start !== undefined && item.end !== undefined
+              ? `:${item.start}-${item.end}`
+              : item.line !== undefined
+                ? `:${item.line}`
+                : "";
+          return p ? `--- ${p}${range} ---\n${body}` : body;
+        }
+        return JSON.stringify(item);
+      })
+      .join("\n\n");
+  }
+
   const lib = Object.freeze({
     read,
     readFile: read,
@@ -658,7 +787,10 @@
     sections,
     slices,
     aroundLine,
+    text,
     grepSummary,
+    grepCount,
+    multiGrep,
     grepContext,
     scanFiles,
     batchReplace,

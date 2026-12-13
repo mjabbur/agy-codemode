@@ -23,7 +23,7 @@ gamma delta
 
     let (out, is_err) = srv.run_code(code, None, None);
     assert!(!is_err, "expected ok, got: {out}");
-    assert!(out.contains(r#""hitCount": 1"#), "unexpected out: {out}");
+    assert!(out.contains(r#""hitCount":1"#), "unexpected out: {out}");
     assert!(out.contains("M sample.txt (+1/-1)"), "expected staged stat: {out}");
 
     let (apply_out, apply_err) = srv.apply_staged();

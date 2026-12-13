@@ -239,6 +239,13 @@ pub fn create_ripwire_tools(
             kind: RwKind::EditCheck,
         }),
         Arc::new(RwTool {
+            name: "ripwire.connect",
+            description: "Show call-graph connections among 2 to 16 symbol names (--connect).",
+            policy: Arc::clone(&policy),
+            config: config.clone(),
+            kind: RwKind::Connect,
+        }),
+        Arc::new(RwTool {
             name: "ripwire.qualityDelta",
             description: "Measure code quality regressions vs HEAD (--quality-delta --legend=compact).",
             policy,
@@ -260,8 +267,28 @@ enum RwKind {
     Expand,
     Defs,
     Grep,
+    Connect,
     EditCheck,
     QualityDelta,
+}
+
+fn parse_connect_symbols(args: &Value) -> Result<Vec<String>, String> {
+    let arr = args
+        .get("symbols")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "parameter 'symbols' must be an array of 2 to 16 symbol names".to_string())?;
+    if !(2..=16).contains(&arr.len()) {
+        return Err("parameter 'symbols' must contain between 2 and 16 symbol names".to_string());
+    }
+    let mut symbols = Vec::with_capacity(arr.len());
+    for item in arr {
+        let sym = validate_symbol(item.as_str(), "symbols")?;
+        if sym.contains(',') || symbols.contains(&sym) {
+            return Err(format!("invalid or duplicate symbol '{sym}' in 'symbols'"));
+        }
+        symbols.push(sym);
+    }
+    Ok(symbols)
 }
 
 struct RwTool {
@@ -353,6 +380,11 @@ impl CodemodeTool for RwTool {
                 cli.push(format!("--grep={query}"));
                 want_json = false;
             }
+            RwKind::Connect => {
+                let symbols = parse_connect_symbols(&args)?;
+                cli.push(format!("--connect={}", symbols.join(",")));
+                want_json = false;
+            }
             RwKind::EditCheck => {
                 cli.push(format!("--edit-check={}", sym_arg()?));
                 want_json = false;
@@ -372,12 +404,21 @@ impl CodemodeTool for RwTool {
         }
 
         let res = run_ripwire(&cli, self.policy.workspace_root(), ctx, &self.config)?;
-        if res.exit_code != 0 && res.stdout.trim().is_empty() {
-            return Err(format!(
-                "ripwire failed (exit {}): {}",
-                res.exit_code,
-                res.stderr.trim()
-            ));
+        if res.exit_code != 0 {
+            if want_json {
+                if let Ok(value) = serde_json::from_str::<Value>(&res.stdout) {
+                    if value.get("found").and_then(Value::as_u64) == Some(0) {
+                        return Ok(value);
+                    }
+                }
+            }
+            if res.stdout.trim().is_empty() {
+                return Err(format!(
+                    "ripwire failed (exit {}): {}",
+                    res.exit_code,
+                    res.stderr.trim()
+                ));
+            }
         }
 
         if want_json {

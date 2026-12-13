@@ -111,8 +111,19 @@ impl CodemodeServer {
         timeout_ms: Option<u64>,
         max_output_override: Option<usize>,
     ) -> (String, bool) {
+        self.run_code_with_options(code, timeout_ms, max_output_override, false)
+    }
+
+    pub fn run_code_with_options(
+        &self,
+        code: &str,
+        timeout_ms: Option<u64>,
+        max_output_override: Option<usize>,
+        verbose: bool,
+    ) -> (String, bool) {
         let res = self.sandbox.execute(code, timeout_ms);
         let mut parts: Vec<String> = Vec::new();
+        let mut structure_outline: Option<String> = None;
 
         if !res.output.is_empty() {
             parts.push(format!("=== Output ===\n{}", res.output.join("\n")));
@@ -120,9 +131,10 @@ impl CodemodeServer {
 
         if res.ok {
             if let Some(val) = res.value {
+                structure_outline = summarize_value_structure(&val);
                 let formatted = match val {
                     Value::String(s) => s,
-                    other => serde_json::to_string_pretty(&other).unwrap_or_else(|_| other.to_string()),
+                    other => serde_json::to_string(&other).unwrap_or_else(|_| other.to_string()),
                 };
                 parts.push(format!("=== Return ===\n{formatted}"));
             }
@@ -146,12 +158,25 @@ impl CodemodeServer {
         }
 
         if !res.calls.is_empty() {
-            let summary: Vec<String> = res
-                .calls
-                .iter()
-                .map(|c| format!("  - {}: {:?} ({:.1}ms)", c.name, c.status, c.duration_ms))
-                .collect();
-            parts.push(format!("=== Calls ({}) ===\n{}", res.calls.len(), summary.join("\n")));
+            if verbose {
+                let summary: Vec<String> = res
+                    .calls
+                    .iter()
+                    .map(|c| format!("  - {}: {:?} ({:.1}ms)", c.name, c.status, c.duration_ms))
+                    .collect();
+                parts.push(format!("=== Calls ({}) ===\n{}", res.calls.len(), summary.join("\n")));
+            } else {
+                let failed: Vec<&str> = res
+                    .calls
+                    .iter()
+                    .filter(|c| !matches!(c.status, crate::sandbox::CallStatus::Ok))
+                    .map(|c| c.name.as_str())
+                    .collect();
+                if !failed.is_empty() {
+                    let names = failed.into_iter().take(5).collect::<Vec<_>>().join(", ");
+                    parts.push(format!("[calls: {} total, failed: {}]", res.calls.len(), names));
+                }
+            }
         }
 
         let joined = if parts.is_empty() {
@@ -163,7 +188,7 @@ impl CodemodeServer {
         let cap = max_output_override
             .unwrap_or(self.max_output_bytes)
             .clamp(512, MAX_ALLOWED_OUTPUT_BYTES);
-        let bounded = truncate_utf8_bytes(&joined, cap);
+        let bounded = truncate_utf8_bytes(&joined, cap, structure_outline.as_deref());
         (bounded, !res.ok)
     }
 
@@ -445,7 +470,42 @@ fn hex_val(b: u8) -> Option<u8> {
     }
 }
 
-fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> String {
+fn format_compact_bytes(bytes: usize) -> String {
+    if bytes >= 1024 {
+        format!("{:.1}KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes}B")
+    }
+}
+
+fn summarize_value_structure(val: &Value) -> Option<String> {
+    match val {
+        Value::Object(map) if !map.is_empty() => {
+            let mut items: Vec<String> = Vec::new();
+            for (k, v) in map.iter().take(8) {
+                let sz = serde_json::to_string(v).map(|s| s.len()).unwrap_or(0);
+                let desc = match v {
+                    Value::Array(a) => format!("{k}(arr[{}],{})", a.len(), format_compact_bytes(sz)),
+                    Value::Object(o) => format!("{k}(obj{{{}}},{})", o.len(), format_compact_bytes(sz)),
+                    Value::String(_) => format!("{k}(str,{})", format_compact_bytes(sz)),
+                    _ => format!("{k}({})", format_compact_bytes(sz)),
+                };
+                items.push(desc);
+            }
+            if map.len() > 8 {
+                items.push(format!("+{} more", map.len() - 8));
+            }
+            Some(items.join(", "))
+        }
+        Value::Array(arr) => {
+            let sz = serde_json::to_string(val).map(|s| s.len()).unwrap_or(0);
+            Some(format!("arr[{}] ({})", arr.len(), format_compact_bytes(sz)))
+        }
+        _ => None,
+    }
+}
+
+fn truncate_utf8_bytes(s: &str, max_bytes: usize, structure: Option<&str>) -> String {
     if s.len() <= max_bytes {
         return s.to_string();
     }
@@ -453,12 +513,32 @@ fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> String {
     while end > 0 && !s.is_char_boundary(end) {
         end -= 1;
     }
-    format!(
-        "{}\n\n[Output truncated at {} / {} bytes — filter or aggregate data inside your script to return compact summaries.]",
-        &s[..end],
-        end,
-        s.len()
-    )
+    match structure {
+        Some(outline) => {
+            let bounded_outline = if outline.len() > 220 {
+                let mut oend = 220;
+                while oend > 0 && !outline.is_char_boundary(oend) {
+                    oend -= 1;
+                }
+                format!("{}...", &outline[..oend])
+            } else {
+                outline.to_string()
+            };
+            format!(
+                "{}\n\n[Output truncated at {} / {} bytes | structure: {} — narrow query or format with lib.text()]",
+                &s[..end],
+                end,
+                s.len(),
+                bounded_outline
+            )
+        }
+        None => format!(
+            "{}\n\n[Output truncated at {} / {} bytes — filter or aggregate data inside your script to return compact summaries.]",
+            &s[..end],
+            end,
+            s.len()
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -553,5 +633,50 @@ mod tests {
             .unwrap();
         let big_text = big["result"]["content"][0]["text"].as_str().unwrap();
         assert!(big_text.contains("Output truncated"));
+    }
+
+    #[test]
+    fn compact_json_hides_calls_by_default_and_shows_structural_truncation() {
+        let dir = TempDir::new().unwrap();
+        fs::create_dir_all(dir.path().join("sub/nested")).unwrap();
+        fs::write(dir.path().join("sub/a.txt"), "alpha\nbeta\ngamma\n").unwrap();
+        fs::write(dir.path().join("sub/nested/b.txt"), "delta\n").unwrap();
+
+        let srv = CodemodeServer::new(McpServerConfig::new(dir.path().to_path_buf())).unwrap();
+
+        // 1. Compact JSON (single line, no pretty indent) & no === Calls trailer by default
+        let (out, is_err) = srv.run_code("return { a: 1, b: [2, 3], c: lib.read('sub/a.txt') };", None, None);
+        assert!(!is_err);
+        assert!(out.contains("{\"a\":1,\"b\":[2,3]"), "expected compact JSON, got: {out}");
+        assert!(!out.contains("=== Calls"), "expected Calls trailer omitted by default, got: {out}");
+
+        // 2. Verbose flag restores === Calls trailer
+        let (vout, is_err) = srv.run_code_with_options("return lib.read('sub/a.txt');", None, None, true);
+        assert!(!is_err);
+        assert!(vout.contains("=== Calls (1) ==="), "expected Calls trailer in verbose mode, got: {vout}");
+
+        // 3. Structural truncation includes key names and sizes
+        let (tout, is_err) = srv.run_code("return { big: 'x'.repeat(2000), items: [1,2,3] };", None, Some(512));
+        assert!(!is_err);
+        assert!(tout.contains("Output truncated at"));
+        assert!(tout.contains("structure:"), "expected structural outline, got: {tout}");
+        assert!(tout.contains("big(str,"), "expected key summary for big, got: {tout}");
+        assert!(tout.contains("items(arr[3]"), "expected key summary for items, got: {tout}");
+
+        // 4. lib.text() formats slices as raw unescaped text
+        let (txt, is_err) = srv.run_code("return lib.text(lib.slices('sub/a.txt', 1, 2));", None, None);
+        assert!(!is_err);
+        assert!(txt.contains("--- sub/a.txt:1-2 ---\n1: alpha\n2: beta"), "got: {txt}");
+
+        // 5. lib.grepSummary adds regex hint on 0-hit regex-like string
+        let (gout, is_err) = srv.run_code("return lib.grepSummary('alpha|beta', {path: 'sub'});", None, None);
+        assert!(!is_err);
+        assert!(gout.contains("looks like a regex"), "expected regex hint, got: {gout}");
+
+        // 6. lib.glob with static prefix + wildcard respects maxDepth relative to prefix
+        let (glout, is_err) = srv.run_code("return lib.glob('sub/**/*.txt', {maxDepth: 0});", None, None);
+        assert!(!is_err);
+        assert!(glout.contains("sub/a.txt"), "expected sub/a.txt, got: {glout}");
+        assert!(!glout.contains("sub/nested/b.txt"), "expected nested excluded, got: {glout}");
     }
 }

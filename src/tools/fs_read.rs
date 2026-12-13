@@ -247,12 +247,16 @@ impl CodemodeTool for GrepTool {
                 .map_err(|e| e.to_string())?,
             _ => self.policy.workspace_root().to_path_buf(),
         };
-
-        let mut matches: Vec<Value> = Vec::new();
+        let with_meta = bool_arg(&args, &["withMeta", "with_meta"]).unwrap_or(false);
+        let mut state = GrepState {
+            max_results,
+            matches: Vec::new(),
+            truncated: false,
+        };
 
         if target.is_file() {
-            grep_file(&self.policy, &target, &re, max_results, &mut matches);
-            return Ok(Value::Array(matches));
+            grep_file(&self.policy, &target, &re, &mut state);
+            return Ok(state.into_value(with_meta));
         }
 
         let walker = WalkBuilder::new(&target)
@@ -270,12 +274,15 @@ impl CodemodeTool for GrepTool {
             if ctx.is_cancelled() {
                 return Err("cancelled".to_string());
             }
-            if matches.len() >= max_results {
+            if state.truncated && state.matches.len() >= state.max_results {
                 break;
             }
             let entry = match entry {
                 Ok(e) => e,
-                Err(_) => continue,
+                Err(_) => {
+                    state.truncated = true;
+                    continue;
+                }
             };
             if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
                 continue;
@@ -288,10 +295,26 @@ impl CodemodeTool for GrepTool {
             {
                 continue;
             }
-            grep_file(&self.policy, path, &re, max_results, &mut matches);
+            grep_file(&self.policy, path, &re, &mut state);
         }
 
-        Ok(Value::Array(matches))
+        Ok(state.into_value(with_meta))
+    }
+}
+
+struct GrepState {
+    max_results: usize,
+    matches: Vec<Value>,
+    truncated: bool,
+}
+
+impl GrepState {
+    fn into_value(self, with_meta: bool) -> Value {
+        if with_meta {
+            json!({ "matches": self.matches, "truncated": self.truncated })
+        } else {
+            Value::Array(self.matches)
+        }
     }
 }
 
@@ -299,19 +322,25 @@ fn grep_file(
     policy: &PathPolicy,
     path: &std::path::Path,
     re: &regex::Regex,
-    max_results: usize,
-    out: &mut Vec<Value>,
+    state: &mut GrepState,
 ) {
     let meta = match fs::metadata(path) {
         Ok(m) => m,
-        Err(_) => return,
+        Err(_) => {
+            state.truncated = true;
+            return;
+        }
     };
     if meta.len() > MAX_GREP_FILE_BYTES {
+        state.truncated = true;
         return;
     }
     let bytes = match fs::read(path) {
         Ok(b) => b,
-        Err(_) => return,
+        Err(_) => {
+            state.truncated = true;
+            return;
+        }
     };
     // Skip binary files (null byte in first 8 KiB)
     let probe_len = bytes.len().min(8192);
@@ -322,11 +351,12 @@ fn grep_file(
     let rel = policy.relative_posix(path);
 
     for (idx, line) in text.lines().enumerate() {
-        if out.len() >= max_results {
-            break;
-        }
         if re.is_match(line) {
-            out.push(json!({
+            if state.matches.len() >= state.max_results {
+                state.truncated = true;
+                break;
+            }
+            state.matches.push(json!({
                 "file": rel,
                 "line": idx + 1,
                 "text": line,
