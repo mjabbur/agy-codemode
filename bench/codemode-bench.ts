@@ -69,39 +69,19 @@ function parseArgs(): { workspace: string; json: boolean } {
 }
 
 function detectSpec(workspace: string): BenchSpec {
-  // Auto-detect octo vs antigravity vs generic repo
-  if (fs.existsSync(path.join(workspace, "repos", "octod", "go.mod"))) {
+  // Self-benchmark when pointed at agy-codemode directly
+  if (fs.existsSync(path.join(workspace, "Cargo.toml")) && fs.existsSync(path.join(workspace, "src", "tools", "git.rs"))) {
     return {
       workspace,
-      repoDir: "repos/octod",
-      multiRepos: ["repos/libai", "repos/libagent", "repos/octod", "repos/octo-cli"].filter((d) =>
-        fs.existsSync(path.join(workspace, d, ".git"))
-      ),
-      symbol: "ApplyReload",
-      locateTask: "ApplyReload config reload",
-      grepQuery: "service_draining",
-      grepDir: "repos/octod",
-      markdownDoc: "repos/octo-cli/docs/CLI_CONTRACT.md",
-      markdownHeading: "workflow|bbs",
-      replaceGlob: "repos/octo-cli/internal/**/*.go",
-      replaceFrom: "octoc:",
-      replaceTo: "octoc-v2:",
-    };
-  }
-  if (fs.existsSync(path.join(workspace, "repos", "agy-codemode", "Cargo.toml"))) {
-    return {
-      workspace,
-      repoDir: "repos/agy-codemode",
-      multiRepos: ["repos/agy-codemode", "repos/agy-octo"].filter((d) =>
-        fs.existsSync(path.join(workspace, d, ".git"))
-      ),
+      repoDir: ".",
+      multiRepos: ["."],
       symbol: "create_git_tools",
       locateTask: "create_git_tools",
       grepQuery: "PathPolicy",
-      grepDir: "repos/agy-codemode/src",
-      markdownDoc: "repos/agy-octo/docs/SPEC_ALIGNMENT_V0_2.md",
-      markdownHeading: "Implementation Plan|Gap",
-      replaceGlob: "repos/agy-codemode/src/**/*.rs",
+      grepDir: "src",
+      markdownDoc: "README.md",
+      markdownHeading: "Highlights|CLI Usage",
+      replaceGlob: "src/**/*.rs",
       replaceFrom: "CodemodeTool",
       replaceTo: "CodemodeToolV2",
     };

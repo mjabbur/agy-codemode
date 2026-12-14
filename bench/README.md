@@ -4,17 +4,17 @@ Two-layer benchmark suite to quantify context-token, tool-call, and latency savi
 
 ## Layer 1 — Deterministic 8-Scenario Payload Benchmark
 
-Runs 8 realistic developer tasks side-by-side (native tools vs. `cm run`) against any real workspace:
+Runs 8 realistic developer tasks side-by-side (native tools vs. `cm run`) against any local workspace:
 
 ```bash
-# Against the antigravity multi-repo workspace
-bun bench/codemode-bench.ts --workspace /home/mjabbur/dev/antigravity
+# Against the current repository
+bun bench/codemode-bench.ts --workspace .
 
-# Against the octo multi-repo workspace (large Go codebase)
-bun bench/codemode-bench.ts --workspace /home/mjabbur/dev/octo
+# Against any target repository or multi-repo workspace
+bun bench/codemode-bench.ts --workspace /path/to/your-workspace
 
 # Machine-readable JSON output
-bun bench/codemode-bench.ts --workspace /home/mjabbur/dev/octo --json
+bun bench/codemode-bench.ts --workspace /path/to/your-workspace --json
 ```
 
 Scenarios measured:
@@ -31,20 +31,20 @@ Scenarios measured:
 
 Measures true LLM token compounding (`turns`, `peakCtx`, `totalGrowth`, `avgDeltaPerTurn`, cumulative `input_tokens` + `cache_read_tokens` + `output_tokens`) across two fresh `agy` sessions:
 
-1. **Session A (Baseline):** Temporarily run `agy plugin disable cm`, open a fresh `agy` session in `/home/mjabbur/dev/octo`, and run the 4 prompts below. Note the conversation ID.
-2. **Session B (Full Codemode):** Run `agy plugin enable cm`, open a fresh `agy` session in `/home/mjabbur/dev/octo`, and run the exact same 4 prompts. Note the conversation ID.
+1. **Session A (Baseline):** Temporarily run `agy plugin disable cm`, open a fresh `agy` session in `/path/to/your-workspace`, and run the 4 prompts below. Note the conversation ID.
+2. **Session B (Full Codemode):** Run `agy plugin enable cm`, open a fresh `agy` session in `/path/to/your-workspace`, and run the exact same 4 prompts. Note the conversation ID.
 3. **Compare transcripts:**
    ```bash
    bun bench/compare-ab.ts <baseline_conv_id> <codemode_conv_id>
    ```
 
-### Standardized A/B Prompts (for `/home/mjabbur/dev/octo`)
+### Standardized A/B Prompt Template
 
 1. **Multi-repo status & orientation:**
-   > Check git status and latest commit across `repos/libai`, `repos/libagent`, `repos/octod`, and `repos/octo-cli`, and map the main subsystems of `repos/octod`.
+   > Check git status and latest commit across `repos/a`, `repos/b`, and `repos/c`, and map the main subsystems of `repos/a`.
 2. **Trace a cross-module feature:**
-   > Locate `ApplyReload` in `repos/octod`, inspect its implementation, and compute its callers and transitive blast radius.
+   > Locate `<TargetSymbol>` in `repos/a`, inspect its implementation, and compute its callers and transitive blast radius.
 3. **Spec + code cross-check:**
-   > Read the `workflow` and `bbs` sections of `repos/octo-cli/docs/CLI_CONTRACT.md` and verify where `service_draining` is handled in `repos/octod`.
+   > Read the relevant sections of `docs/SPEC.md` and verify where `<feature_flag_or_error>` is handled in `src/`.
 4. **Multi-repo quality gate:**
-   > Run a quality-delta check across `repos/libai`, `repos/libagent`, `repos/octod`, and `repos/octo-cli` and report only repos with `gating > 0`.
+   > Run a quality-delta check across `repos/a`, `repos/b`, and `repos/c` and report only repos with `gating > 0`.

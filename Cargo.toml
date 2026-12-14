@@ -1,9 +1,14 @@
 [package]
 name = "agy-codemode"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
-description = "QuickJS native sandbox MCP server with Ripwire code intelligence and atomic staging for Antigravity"
+authors = ["Marlon Jabbur"]
+description = "Zero-MCP Rust + QuickJS CLI sandbox (cm) with built-in FS/search/git and Ripwire code-intelligence helpers for Antigravity"
 license = "MIT"
+readme = "README.md"
+repository = "https://github.com/mjabbur/agy-codemode"
+keywords = ["antigravity", "codemode", "quickjs", "ripwire", "cli"]
+categories = ["command-line-utilities", "development-tools"]
 
 [[bin]]
 name = "cm"

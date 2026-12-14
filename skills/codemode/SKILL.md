@@ -17,7 +17,7 @@ Run synchronous ES2023 scripts inside an isolated QuickJS VM directly from the t
 cm run 'return lib.text(lib.slices([{ path: "src/a.ts", start: 1, end: 20 }]))'
 
 # Ripwire 1-shot locate + exact source slices
-cm run 'return lib.rw.open("session recovery", "repos/octod", { top: 2 })'
+cm run 'return lib.rw.open("session recovery", "packages/core", { top: 2 })'
 
 # Mechanical refactor (dry-run by default; pass --apply to commit)
 cm run --apply 'return lib.batchReplace("src/**/*.ts", "oldName", "newName")'

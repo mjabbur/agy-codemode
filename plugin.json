@@ -1,11 +1,28 @@
 {
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "cm",
   "displayName": "Codemode (cm)",
   "version": "0.3.0",
   "description": "Zero-MCP CLI-first Rust + QuickJS sandbox (`cm run`) with built-in `lib.*` FS/docs helpers, `lib.rw.*` Ripwire helpers, `lib.git.*` read-only git helpers, and atomic multi-file staging for Antigravity.",
+  "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Map this repository architecture with `cm run 'return lib.rw.orient()'`",
     "Locate and open top functions with `cm run 'return lib.rw.open(\"SYMBOL_OR_TASK\")'`",
     "Inspect multi-repo git status with `cm run 'return lib.git.multiStatus([\"repos/a\",\"repos/b\"])'`"
+  ],
+  "author": {
+    "name": "Marlon Jabbur",
+    "url": "https://github.com/mjabbur"
+  },
+  "homepage": "https://github.com/mjabbur/agy-codemode",
+  "repository": "https://github.com/mjabbur/agy-codemode",
+  "license": "MIT",
+  "keywords": [
+    "antigravity",
+    "codemode",
+    "quickjs",
+    "ripwire",
+    "sandbox",
+    "cli"
   ]
 }
